@@ -15,7 +15,7 @@ base64.workspace = true
 firenook-functions-bridge = { path = "../functions-bridge" }
 futures-util.workspace = true
 http-body-util = "0.1.5"
-notify = "8"
+notify = "9"
 regex.workspace = true
 reqwest.workspace = true
 serde.workspace = true
