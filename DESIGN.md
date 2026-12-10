@@ -1092,6 +1092,47 @@ A document's name reaches rules without its project, the form the store keeps be
 for the wire. Under Storage, `firestore.get(...).__name__` keeps the project, as
 `storage-rules-v1` records.
 
+### Errors bound to a name in rules
+
+The argument of a user function and the value of a `let` are evaluated where they
+are written, and one that fails is bound with its error, which is raised where the
+function reads the name, as the official runtime does in `rules-binding-errors-v1`.
+So `allowed(get(path).data.owner)` is not denied by a missing document when
+`allowed` has a branch that decides it without reading the owner. The scope a
+name lives in therefore maps it to a value or an error (`Environment` in
+`evaluator.rs`); nothing else holds an error back, a list element, a map value and
+a built-in's argument included.
+
+This is not lazy evaluation, and the capture says so: an unused argument's document
+reads count towards a request's ten, and its expressions towards the 1000, each
+`let` costing one more than its value. Running out of expressions fails the request
+whoever would have read the value, because every later step is charged too.
+Storage rules run on the same evaluator and bind errors the same way; the capture is
+of Firestore rules, and no Storage capture has such a case.
+
+`get()` and `getAfter()` of a missing document are null, like `resource` of one, so
+`get(path) == null` holds and reading a field of it is the error. Under Storage,
+`firestore.get` of a missing document is left an error at the call:
+`storage-rules-v1` records that reading `.data` of one fails, which either reading
+gives, and nothing records what the call alone answers there.
+
+### A list of keys given to `get` on a rules map
+
+`get(key, default)` on a map takes a string, one key, or a list of strings, a path
+with a key for each map on the way in, as the official runtime does in
+`rules-map-get-v1`: `request.auth.get(['token', 'role'], null)` reads a claim and
+is `null` without it. A path answers the default where a key is absent or is asked
+of a value that is not a map, the empty path is the map itself, and a string key is
+never split at its dots. A key of any other type, or a path holding one, is an error
+wherever the path would have ended. `request.auth` is such a map, of `uid` and
+`token`, and signed out it is `null`, which has no `get`.
+
+A query's rules read no document, so there a path is followed one key at a time
+through the fields the query's filters constrain, as a string key is: a path to a
+filtered field, or to a map holding one, reads it, and any other is the default.
+Storage rules run on the same evaluator and take a path the same way; the capture
+is of Firestore rules.
+
 ### How deep one rules expression may nest
 
 Production's Rules compiler refuses an expression once a node of it sits 100

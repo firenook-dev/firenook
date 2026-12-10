@@ -1,0 +1,210 @@
+{
+ "schemaVersion": 1,
+ "syntheticOnly": true,
+ "project": "demo-firenook-rules-map-get",
+ "capturedAt": "2026-12-10T10:31:11.293Z",
+ "oracle": {
+  "firestore": "1.22.0",
+  "jarSha256": "9b6498b7f62714d67f48f59b3818883cd682dbcd46b9f59511de81c97bb5166c",
+  "node": "v24.22.3",
+  "java": "openjdk version \"21.0.13.1\" 2026-11-17"
+ },
+ "answers": {
+  "string/present": {
+   "status": 200
+  },
+  "string/absent-is-the-default": {
+   "status": 200
+  },
+  "string/dots-are-not-a-path": {
+   "status": 200
+  },
+  "string/a-key-with-a-dot": {
+   "status": 200
+  },
+  "string/present-null-is-null": {
+   "status": 200
+  },
+  "path/two-keys": {
+   "status": 200
+  },
+  "path/three-keys": {
+   "status": 200
+  },
+  "path/one-key": {
+   "status": 200
+  },
+  "path/one-key-to-a-map": {
+   "status": 200
+  },
+  "path/last-key-absent-is-the-default": {
+   "status": 200
+  },
+  "path/first-key-absent-is-the-default": {
+   "status": 200
+  },
+  "path/present-null-is-null": {
+   "status": 200
+  },
+  "path/through-a-number-is-the-default": {
+   "status": 200
+  },
+  "path/through-a-string-is-the-default": {
+   "status": 200
+  },
+  "path/through-null-is-the-default": {
+   "status": 200
+  },
+  "path/through-a-list-is-the-default": {
+   "status": 200
+  },
+  "path/empty-is-the-map": {
+   "status": 200
+  },
+  "path/a-key-with-a-dot-is-one-key": {
+   "status": 200
+  },
+  "path/dots-in-a-key-are-not-a-path": {
+   "status": 200
+  },
+  "path/default-may-be-a-map": {
+   "status": 200
+  },
+  "fails/control-absent-key": {
+   "status": 200
+  },
+  "fails/control-absent-path": {
+   "status": 200
+  },
+  "fails/a-number-in-the-path": {
+   "status": 403
+  },
+  "fails/a-null-in-the-path": {
+   "status": 403
+  },
+  "fails/a-number-after-an-absent-key": {
+   "status": 403
+  },
+  "fails/a-number-after-a-list": {
+   "status": 403
+  },
+  "fails/a-list-in-the-path": {
+   "status": 403
+  },
+  "fails/a-number-key": {
+   "status": 403
+  },
+  "fails/a-null-key": {
+   "status": 403
+  },
+  "fails/a-boolean-key": {
+   "status": 403
+  },
+  "fails/a-map-key": {
+   "status": 403
+  },
+  "fails/one-argument": {
+   "status": 403
+  },
+  "fails/an-erroring-default-with-the-key-present": {
+   "status": 403
+  },
+  "fails/an-erroring-default-with-the-path-present": {
+   "status": 403
+  },
+  "resource/path": {
+   "status": 200
+  },
+  "resource/path-to-a-map": {
+   "status": 200
+  },
+  "resource/path-through-a-string": {
+   "status": 200
+  },
+  "resource/path-absent": {
+   "status": 200
+  },
+  "resource/nested-receiver": {
+   "status": 200
+  },
+  "signed-out/auth-is-null": {
+   "status": 200
+  },
+  "signed-out/fails-a-string-key": {
+   "status": 403
+  },
+  "signed-out/fails-a-path": {
+   "status": 403
+  },
+  "auth/uid": {
+   "status": 200
+  },
+  "auth/uid-as-a-path": {
+   "status": 200
+  },
+  "auth/claim-by-path": {
+   "status": 200
+  },
+  "auth/absent-claim-by-path": {
+   "status": 200
+  },
+  "auth/nested-claim-by-path": {
+   "status": 200
+  },
+  "auth/nested-claim-from-the-token": {
+   "status": 200
+  },
+  "auth/path-through-the-uid": {
+   "status": 200
+  },
+  "auth/absent-first-key": {
+   "status": 200
+  },
+  "list/path-is-the-default": {
+   "status": 200
+  },
+  "list/path-is-not-the-document": {
+   "status": 403
+  },
+  "list/string-key-is-the-default": {
+   "status": 200
+  },
+  "list/path-on-a-literal": {
+   "status": 200
+  },
+  "list/claim-by-path": {
+   "status": 200
+  },
+  "query/path-to-the-filtered-field": {
+   "status": 200
+  },
+  "query/path-to-the-filtered-field-is-not-the-default": {
+   "status": 403
+  },
+  "query/path-from-a-map-above-the-filtered-field": {
+   "status": 200
+  },
+  "query/path-beside-the-filtered-field": {
+   "status": 200
+  },
+  "query/path-above-the-filtered-field": {
+   "status": 200
+  },
+  "query/string-key-above-the-filtered-field": {
+   "status": 200
+  },
+  "query/one-key-path-to-the-filtered-field": {
+   "status": 200
+  },
+  "query/string-key-to-the-filtered-field": {
+   "status": 200
+  },
+  "query/fails-a-number-in-the-path": {
+   "status": 403
+  },
+  "query/fails-a-number-key": {
+   "status": 403
+  }
+ },
+ "passed": true
+}

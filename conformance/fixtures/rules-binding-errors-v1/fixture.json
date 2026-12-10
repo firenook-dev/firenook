@@ -1,0 +1,240 @@
+{
+ "schemaVersion": 1,
+ "syntheticOnly": true,
+ "project": "demo-firenook-rules-binding-errors",
+ "capturedAt": "2026-12-10T09:56:47.492Z",
+ "oracle": {
+  "firestore": "1.22.0",
+  "jarSha256": "9b6498b7f62714d67f48f59b3818883cd682dbcd46b9f59511de81c97bb5166c",
+  "node": "v24.22.3",
+  "java": "openjdk version \"21.0.13.1\" 2026-11-17"
+ },
+ "answers": {
+  "argument/unused-division-by-zero": {
+   "status": 200
+  },
+  "argument/unused-missing-field": {
+   "status": 200
+  },
+  "argument/unused-field-of-a-missing-document": {
+   "status": 200
+  },
+  "argument/unused-uid-of-a-signed-out-caller": {
+   "status": 200
+  },
+  "argument/unused-list-holding-an-error": {
+   "status": 200
+  },
+  "argument/unused-second-of-two": {
+   "status": 200
+  },
+  "argument/unused-through-two-functions": {
+   "status": 200
+  },
+  "argument/bound-to-an-unused-let": {
+   "status": 200
+  },
+  "argument/read": {
+   "status": 403
+  },
+  "argument/read-twice": {
+   "status": 403
+  },
+  "argument/read-through-two-functions": {
+   "status": 403
+  },
+  "argument/read-under-or-true": {
+   "status": 200
+  },
+  "argument/read-under-and-false": {
+   "status": 200
+  },
+  "argument/not-reached-after-a-true-or": {
+   "status": 200
+  },
+  "argument/reached-after-a-false-or": {
+   "status": 403
+  },
+  "argument/not-reached-in-a-conditional": {
+   "status": 200
+  },
+  "argument/reached-in-a-conditional": {
+   "status": 403
+  },
+  "let/unused": {
+   "status": 200
+  },
+  "let/unused-field-of-a-missing-document": {
+   "status": 200
+  },
+  "let/read": {
+   "status": 403
+  },
+  "let/read-under-or-true": {
+   "status": 200
+  },
+  "let/chain-unused": {
+   "status": 200
+  },
+  "let/chain-read": {
+   "status": 403
+  },
+  "inline/error": {
+   "status": 403
+  },
+  "inline/error-under-or-true": {
+   "status": 200
+  },
+  "inline/call-error-under-or-true": {
+   "status": 200
+  },
+  "inline/list-element": {
+   "status": 403
+  },
+  "inline/map-value": {
+   "status": 403
+  },
+  "inline/built-in-argument": {
+   "status": 403
+  },
+  "scope/argument-reads-the-caller-parameter": {
+   "status": 200
+  },
+  "scope/argument-reads-the-caller-let": {
+   "status": 200
+  },
+  "scope/argument-reads-the-caller-wildcard": {
+   "status": 200
+  },
+  "missing/get-is-null": {
+   "status": 200
+  },
+  "missing/get-is-not-something": {
+   "status": 403
+  },
+  "missing/get-as-an-unused-argument": {
+   "status": 200
+  },
+  "missing/field-of-get-is-an-error": {
+   "status": 403
+  },
+  "missing/field-of-get-under-or-true": {
+   "status": 200
+  },
+  "missing/exists-is-false": {
+   "status": 200
+  },
+  "access/ten-in-an-unused-argument": {
+   "status": 200
+  },
+  "access/eleven-in-an-unused-argument": {
+   "status": 200
+  },
+  "access/nine-in-an-unused-argument-then-one": {
+   "status": 200
+  },
+  "access/ten-in-an-unused-argument-then-one": {
+   "status": 403
+  },
+  "access/nine-in-an-unused-let-then-one": {
+   "status": 200
+  },
+  "access/ten-in-an-unused-let-then-one": {
+   "status": 403
+  },
+  "budget/no-binding-fits": {
+   "status": 200
+  },
+  "budget/no-binding-exceeds": {
+   "status": 403
+  },
+  "budget/unused-argument-fits": {
+   "status": 200
+  },
+  "budget/unused-argument-exceeds": {
+   "status": 403
+  },
+  "budget/unused-list-argument-fits": {
+   "status": 200
+  },
+  "budget/unused-list-argument-exceeds": {
+   "status": 403
+  },
+  "budget/argument-read-twice-fits": {
+   "status": 200
+  },
+  "budget/argument-read-twice-exceeds": {
+   "status": 403
+  },
+  "budget/unused-let-fits": {
+   "status": 200
+  },
+  "budget/unused-let-exceeds": {
+   "status": 403
+  },
+  "budget/unused-list-let-fits": {
+   "status": 200
+  },
+  "budget/unused-list-let-exceeds": {
+   "status": 403
+  },
+  "budget/two-unused-lets-fits": {
+   "status": 200
+  },
+  "budget/two-unused-lets-exceeds": {
+   "status": 403
+  },
+  "budget/let-read-once-fits": {
+   "status": 200
+  },
+  "budget/let-read-once-exceeds": {
+   "status": 403
+  },
+  "budget/let-read-twice-fits": {
+   "status": 200
+  },
+  "budget/let-read-twice-exceeds": {
+   "status": 403
+  },
+  "budget/exhausted-in-an-unused-argument": {
+   "status": 403
+  },
+  "missing-resource/is-null": {
+   "status": 404
+  },
+  "missing-resource/field-is-an-error": {
+   "status": 403
+  },
+  "missing-resource/unused-field-argument": {
+   "status": 404
+  },
+  "missing-resource/field-argument-read-under-or-true": {
+   "status": 404
+  },
+  "missing-resource/field-argument-read": {
+   "status": 403
+  },
+  "list/unused-argument-error": {
+   "status": 200
+  },
+  "list/unused-field-of-a-missing-document": {
+   "status": 200
+  },
+  "list/argument-read": {
+   "status": 403
+  },
+  "create/unused-field-of-the-missing-resource": {
+   "status": 200
+  },
+  "create/field-of-the-missing-resource-read": {
+   "status": 403
+  },
+  "create/get-after-of-a-missing-document-is-null": {
+   "status": 200
+  },
+  "create/unused-field-of-get-after": {
+   "status": 200
+  }
+ },
+ "passed": true
+}

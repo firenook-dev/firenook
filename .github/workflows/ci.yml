@@ -459,6 +459,8 @@ jobs:
           node --test conformance/test/storage-native-clients-fixture.test.mjs
           node --test conformance/test/listen-resume-fixture.test.mjs
           node --test conformance/test/rules-document-paths-fixture.test.mjs
+          node --test conformance/test/rules-binding-errors-fixture.test.mjs
+          node --test conformance/test/rules-map-get-fixture.test.mjs
           node --test conformance/test/rule-bindings-fixture.test.mjs
           node --test conformance/test/request-identity-fixture.test.mjs
           node --test conformance/test/functions-topic-reload-fixture.test.mjs
@@ -830,6 +832,10 @@ jobs:
         run: node --test conformance/test/listen-resume-replay.test.mjs
       - name: Replay rules paths and document names
         run: node --test conformance/test/rules-document-paths-replay.test.mjs
+      - name: Replay errors bound by a rules function
+        run: node --test conformance/test/rules-binding-errors-replay.test.mjs
+      - name: Replay get() with a list of keys on a rules map
+        run: node --test conformance/test/rules-map-get-replay.test.mjs
       - name: Replay the contributed rooms rules cases
         run: node --test conformance/test/contributed-rooms-replay.test.mjs
       - name: Check a racing write reaches the real SDK's listener

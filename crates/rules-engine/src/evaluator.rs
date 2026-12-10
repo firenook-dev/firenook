@@ -27,16 +27,19 @@ mod query_constraints;
 
 /// The expressions one request may evaluate. Each costs one when it has its
 /// value, a user function call one when it is entered (not again for its
-/// value), and `&&` or `||` one more when it goes on to its right operand,
-/// at the operator; a literal right operand is charged before the left
-/// operand. The 1,001st charge fails, at the expression that made it.
+/// value), a `let` one more than its value, and `&&` or `||` one more when it
+/// goes on to its right operand, at the operator; a literal right operand is
+/// charged before the left operand. The 1,001st charge fails, at the
+/// expression that made it.
 ///
 /// Production's balanced limit probes (100 to 300 terms of
 /// `request.auth.token.n >= k` in a tree of functions) all stop where this
 /// accounting stops, with values for exactly the expressions production's
 /// reports give values. The probes fix where evaluation stops, not every
 /// step's cost: charging one per step is the simplest accounting that fits
-/// them, not the only one.
+/// them, not the only one. The official emulator's budget rows
+/// (rules-binding-errors-v1 budget/*) fix the cost of a call, of an argument
+/// and of a `let`, read or not.
 const MAXIMUM_EVALUATED_EXPRESSIONS: usize = 1_000;
 /// The deepest user function frame, the first being depth 0: production
 /// evaluates the 21 frames `f0` … `f20` (`function-depth-21` of the
@@ -258,6 +261,13 @@ fn evaluate_with_state<A: DocumentAccess + ?Sized>(
         },
     }
 }
+
+/// What each name in scope is bound to. The argument of a user function and
+/// the value of a `let` are evaluated where they are written, read or not,
+/// and one that fails keeps its error, which is raised where the name is
+/// read: a function that never reads the name is not failed by it
+/// (rules-binding-errors-v1 argument/*, let/*).
+type Environment = BTreeMap<String, Result<EvalValue, RuntimeError>>;
 
 struct AccessState {
     maximum_accesses: usize,
@@ -579,9 +589,13 @@ impl<'a, 'observer, A: DocumentAccess + ?Sized> Evaluator<'a, 'observer, A> {
                     .collect()
             })
         };
-        if let Some(mut environment) = bindings {
-            environment.insert("request".to_owned(), EvalValue::Request);
-            environment.insert("resource".to_owned(), self.resource_value());
+        if let Some(bindings) = bindings {
+            let mut environment = bindings
+                .into_iter()
+                .map(|(name, value)| (name, Ok(value)))
+                .collect::<Environment>();
+            environment.insert("request".to_owned(), Ok(EvalValue::Request));
+            environment.insert("resource".to_owned(), Ok(self.resource_value()));
             for allow in &block.allows {
                 if !allow
                     .operations
@@ -671,7 +685,7 @@ impl<'a, 'observer, A: DocumentAccess + ?Sized> Evaluator<'a, 'observer, A> {
     fn eval_expr<'program>(
         &mut self,
         expression: &'program Expr,
-        environment: &mut BTreeMap<String, EvalValue>,
+        environment: &mut Environment,
         functions: &BTreeMap<String, &'program Function>,
     ) -> Result<EvalValue, RuntimeError> {
         let mut result = self.eval_expr_inner(expression, environment, functions);
@@ -767,7 +781,7 @@ impl<'a, 'observer, A: DocumentAccess + ?Sized> Evaluator<'a, 'observer, A> {
     fn eval_expr_inner<'program>(
         &mut self,
         expression: &'program Expr,
-        environment: &mut BTreeMap<String, EvalValue>,
+        environment: &mut Environment,
         functions: &BTreeMap<String, &'program Function>,
     ) -> Result<EvalValue, RuntimeError> {
         match &expression.kind {
@@ -864,13 +878,9 @@ impl<'a, 'observer, A: DocumentAccess + ?Sized> Evaluator<'a, 'observer, A> {
         }
     }
 
-    fn variable(
-        &self,
-        name: &str,
-        environment: &BTreeMap<String, EvalValue>,
-    ) -> Result<EvalValue, RuntimeError> {
-        if let Some(value) = environment.get(name) {
-            return Ok(value.clone());
+    fn variable(&self, name: &str, environment: &Environment) -> Result<EvalValue, RuntimeError> {
+        if let Some(bound) = environment.get(name) {
+            return bound.clone();
         }
         let namespace = match name {
             "duration" => Namespace::Duration,
@@ -889,7 +899,7 @@ impl<'a, 'observer, A: DocumentAccess + ?Sized> Evaluator<'a, 'observer, A> {
     fn eval_path<'program>(
         &mut self,
         parts: &'program [PathPart],
-        environment: &mut BTreeMap<String, EvalValue>,
+        environment: &mut Environment,
         functions: &BTreeMap<String, &'program Function>,
     ) -> Result<EvalValue, RuntimeError> {
         let mut path = String::new();
@@ -913,20 +923,37 @@ impl<'a, 'observer, A: DocumentAccess + ?Sized> Evaluator<'a, 'observer, A> {
     /// `get(key, default)` on a query's document data. The official emulator
     /// reads a field that the query's filters constrain (a filter on the
     /// field or on one inside it) and answers the default for any other field.
+    /// A key that is a list is a path, read one key at a time the same way
+    /// (rules-map-get-v1).
     fn query_get(
         &mut self,
         receiver: EvalValue,
         arguments: Vec<EvalValue>,
     ) -> Result<EvalValue, RuntimeError> {
         let [key, default] = exact_arguments::<2>("get", arguments)?;
-        let EvalValue::Data(Value::String(key)) = key else {
-            return Ok(EvalValue::Unknown);
+        let path = match key {
+            EvalValue::Data(Value::String(key)) => vec![key],
+            key @ EvalValue::Data(Value::List(_)) => get_path(key)?,
+            _ => return Ok(EvalValue::Unknown),
         };
-        if self.query_names(&receiver, &key).unwrap_or(false) {
-            self.field(receiver, &key)
-        } else {
-            Ok(EvalValue::Data(default.into_data()?))
+        let mut current = receiver;
+        for (depth, key) in path.iter().enumerate() {
+            match self.query_names(&current, key) {
+                Some(true) => current = self.field(current, key)?,
+                Some(false) => return Ok(EvalValue::Data(default.into_data()?)),
+                // An equality filter gave the field a value, and the rest of
+                // the path reads it as it would any other.
+                None => {
+                    return match current {
+                        EvalValue::Data(value) => Ok(EvalValue::Data(
+                            value_at(value, &path[depth..]).unwrap_or(default.into_data()?),
+                        )),
+                        _ => Ok(EvalValue::Unknown),
+                    };
+                }
+            }
         }
+        Ok(current)
     }
 
     /// Whether the query's branch names `key` in `receiver`, a query's
@@ -1053,19 +1080,26 @@ impl<'a, 'observer, A: DocumentAccess + ?Sized> Evaluator<'a, 'observer, A> {
         &mut self,
         callee: &'program Expr,
         arguments: &'program [Expr],
-        environment: &mut BTreeMap<String, EvalValue>,
+        environment: &mut Environment,
         functions: &BTreeMap<String, &'program Function>,
     ) -> Result<EvalValue, RuntimeError> {
         if let ExprKind::Variable(name) = &callee.kind {
-            let values = arguments
-                .iter()
-                .map(|argument| self.eval_expr(argument, environment, functions))
-                .collect::<Result<Vec<_>, _>>()?;
             if let Some(function) = functions.get(name) {
+                // Every argument is evaluated, and one that fails is bound
+                // with its error: the call goes on, and the error is raised
+                // only where the function reads that parameter.
+                let values = arguments
+                    .iter()
+                    .map(|argument| self.eval_expr(argument, environment, functions))
+                    .collect::<Vec<_>>();
                 // Charged once, as it is entered, not again for its value.
                 self.charge(None)?;
                 return self.call_user_function(function, values, environment, functions);
             }
+            let values = arguments
+                .iter()
+                .map(|argument| self.eval_expr(argument, environment, functions))
+                .collect::<Result<Vec<_>, _>>()?;
             let value = self.call_builtin(name, values)?;
             self.charge(None)?;
             return Ok(value);
@@ -1094,8 +1128,8 @@ impl<'a, 'observer, A: DocumentAccess + ?Sized> Evaluator<'a, 'observer, A> {
     fn call_user_function<'program>(
         &mut self,
         function: &'program Function,
-        arguments: Vec<EvalValue>,
-        caller_environment: &BTreeMap<String, EvalValue>,
+        arguments: Vec<Result<EvalValue, RuntimeError>>,
+        caller_environment: &Environment,
         functions: &BTreeMap<String, &'program Function>,
     ) -> Result<EvalValue, RuntimeError> {
         if function.parameters.len() != arguments.len() {
@@ -1120,13 +1154,19 @@ impl<'a, 'observer, A: DocumentAccess + ?Sized> Evaluator<'a, 'observer, A> {
                 *name == "request" || *name == "resource" || function.scope.contains(name)
             })
             .map(|(name, value)| (name.clone(), value.clone()))
-            .collect::<BTreeMap<_, _>>();
+            .collect::<Environment>();
         for (name, value) in function.parameters.iter().zip(arguments) {
             environment.insert(name.clone(), value);
         }
         let result = (|| {
             for (name, expression) in &function.lets {
-                let value = self.eval_expr(expression, &mut environment, functions)?;
+                // A `let` is bound like an argument, with its error when it
+                // fails, and costs one expression more than its value.
+                let value = self.eval_expr(expression, &mut environment, functions);
+                self.charge(Some(ExpressionKey {
+                    start: expression.span.start,
+                    end: expression.span.end,
+                }))?;
                 environment.insert(name.clone(), value);
             }
             self.eval_expr(&function.result, &mut environment, functions)
@@ -1220,9 +1260,10 @@ impl<'a, 'observer, A: DocumentAccess + ?Sized> Evaluator<'a, 'observer, A> {
                 if name == "exists" {
                     Ok(EvalValue::Data(Value::Bool(resource.is_some())))
                 } else {
-                    resource.map(EvalValue::Resource).ok_or_else(|| {
-                        RuntimeError::new("document access returned a missing resource")
-                    })
+                    // A missing document is null, so `get(path) == null`
+                    // holds and reading a field of it is the error
+                    // (rules-binding-errors-v1 missing/*).
+                    Ok(resource.map_or(EvalValue::Data(Value::Null), EvalValue::Resource))
                 }
             }
             _ => Err(RuntimeError::new(format!(
@@ -1301,7 +1342,7 @@ impl<'a, 'observer, A: DocumentAccess + ?Sized> Evaluator<'a, 'observer, A> {
         condition: &'program Expr,
         then: &'program Expr,
         otherwise: &'program Expr,
-        environment: &mut BTreeMap<String, EvalValue>,
+        environment: &mut Environment,
         functions: &BTreeMap<String, &'program Function>,
     ) -> Result<EvalValue, RuntimeError> {
         // Only the taken branch runs. A query proof that cannot decide the
@@ -1326,7 +1367,7 @@ impl<'a, 'observer, A: DocumentAccess + ?Sized> Evaluator<'a, 'observer, A> {
         left: &'program Expr,
         right: &'program Expr,
         key: ExpressionKey,
-        environment: &mut BTreeMap<String, EvalValue>,
+        environment: &mut Environment,
         functions: &BTreeMap<String, &'program Function>,
     ) -> Result<EvalValue, RuntimeError> {
         if self.query_branch.is_some()
@@ -1740,6 +1781,38 @@ fn data_string(value: EvalValue) -> Result<String, RuntimeError> {
         EvalValue::Data(Value::String(value)) => Ok(value),
         _ => Err(RuntimeError::new("expected a string value")),
     }
+}
+
+/// The key of `get(key, default)` as a path: a string is one key, and a list
+/// of strings is a key for each map on the way in. A list holding anything
+/// else is an error wherever the path would have ended (rules-map-get-v1).
+fn get_path(key: EvalValue) -> Result<Vec<String>, RuntimeError> {
+    let expected = || RuntimeError::new("expected a string or a list of strings as the key");
+    match key {
+        EvalValue::Data(Value::String(key)) => Ok(vec![key]),
+        EvalValue::Data(Value::List(keys)) => keys
+            .into_iter()
+            .map(|key| match key {
+                Value::String(key) => Ok(key),
+                _ => Err(expected()),
+            })
+            .collect(),
+        _ => Err(expected()),
+    }
+}
+
+/// The value `path` leads to from `value`, each key read from a map: `None`
+/// where a key is absent or is asked of a value that is not a map. The empty
+/// path is the value itself.
+fn value_at(value: Value, path: &[String]) -> Option<Value> {
+    let mut current = value;
+    for key in path {
+        let Value::Map(mut map) = current else {
+            return None;
+        };
+        current = map.remove(key)?;
+    }
+    Some(current)
 }
 
 fn data_path(value: EvalValue) -> Result<String, RuntimeError> {
@@ -2447,9 +2520,10 @@ fn map_method(
         }
         "get" => {
             let [key, default] = exact_arguments::<2>(name, arguments)?;
-            let key = data_string(key)?;
+            let path = get_path(key)?;
+            let default = default.into_data()?;
             Ok(EvalValue::Data(
-                value.get(&key).cloned().unwrap_or(default.into_data()?),
+                value_at(Value::Map(value), &path).unwrap_or(default),
             ))
         }
         "diff" => {
