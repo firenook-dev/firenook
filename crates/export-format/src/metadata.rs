@@ -22,11 +22,6 @@ pub struct OverallExportMetadata {
 impl OverallExportMetadata {
     /// Creates canonical Firestore export metadata.
     pub fn new(entries: Vec<ExportMetadataEntry>) -> Result<Self, MetadataError> {
-        if entries.is_empty() {
-            return Err(MetadataError::invalid(
-                "overall metadata must reference at least one kind metadata file",
-            ));
-        }
         let entity_count = checked_total(
             entries.iter().map(ExportMetadataEntry::entity_count),
             "entity count",
@@ -493,6 +488,22 @@ mod tests {
             )
             .unwrap()]
         );
+        assert_eq!(encode_overall_metadata(&metadata).unwrap(), bytes);
+    }
+
+    /// The whole Firestore part of an export firebase-tools 15.28.2
+    /// (Firestore 1.22.0) wrote from a database with no documents: the
+    /// marker record and an empty protobuf, with no kind metadata file.
+    #[test]
+    fn official_overall_metadata_of_an_empty_database_round_trips() {
+        let bytes = [
+            0xb8, 0x6d, 0x44, 0x4e, 0x01, 0x00, 0x01, 0x33, 0x05, 0x2b, 0x28, 0x43, 0x00, 0x00,
+            0x01,
+        ];
+        let metadata = decode_overall_metadata(&bytes).expect("overall metadata should decode");
+        assert_eq!(metadata.entries(), []);
+        assert_eq!(metadata.entity_count(), 0);
+        assert_eq!(metadata.byte_count(), 0);
         assert_eq!(encode_overall_metadata(&metadata).unwrap(), bytes);
     }
 
