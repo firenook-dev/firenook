@@ -1822,7 +1822,7 @@ async fn gcs_alias_copy(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<JsonValue>, StorageApiError> {
-    let (source, destination) = parse_copy_path(&decoded_object(&path))?;
+    let (source, destination, rewrite) = parse_copy_path(&decoded_object(&path))?;
     let source = get_object(&state, &bucket, &source)?;
     let request = if body.is_empty() {
         json!({})
@@ -1873,10 +1873,18 @@ async fn gcs_alias_copy(
         uploaded,
     )
     .await?;
-    Ok(Json(gcs_metadata(
-        &request_origin(&headers, &state.config.origin),
-        &object,
-    )))
+    let resource = gcs_metadata(&request_origin(&headers, &state.config.origin), &object);
+    if !rewrite {
+        return Ok(Json(resource));
+    }
+    // A local copy finishes in one call: done, and no rewriteToken.
+    Ok(Json(json!({
+        "kind": "storage#rewriteResponse",
+        "totalBytesRewritten": object.size.to_string(),
+        "objectSize": object.size.to_string(),
+        "done": true,
+        "resource": resource,
+    })))
 }
 
 async fn internal_export(
@@ -2949,17 +2957,30 @@ fn parse_content_range(value: &str) -> Option<ContentRange> {
     (end >= start).then_some(ContentRange { start, total })
 }
 
-fn parse_copy_path(path: &str) -> Result<(String, (String, String)), StorageApiError> {
-    let (source, destination) = path
-        .split_once("/copyTo/b/")
+/// Splits an alias copy path into source, destination and whether it was a
+/// `rewriteTo` (the form `File.copy()` sends) rather than a `copyTo`.
+fn parse_copy_path(path: &str) -> Result<(String, (String, String), bool), StorageApiError> {
+    // The first marker in the path is the delimiter, so a destination name may
+    // contain either marker. shortcut: a source name that contains one is still
+    // split there, because the names arrive decoded; parse the raw path to fix it.
+    let (index, marker) = ["/copyTo/b/", "/rewriteTo/b/"]
+        .into_iter()
+        .filter_map(|marker| path.find(marker).map(|index| (index, marker)))
+        .min()
         .ok_or_else(|| bad_request("Invalid copy path"))?;
+    let (source, destination) = (&path[..index], &path[index + marker.len()..]);
+    let rewrite = marker == "/rewriteTo/b/";
     let (bucket, name) = destination
         .split_once("/o/")
         .ok_or_else(|| bad_request("Invalid copy destination"))?;
     if source.is_empty() || bucket.is_empty() || name.is_empty() {
         return Err(bad_request("Invalid copy path"));
     }
-    Ok((source.to_owned(), (bucket.to_owned(), name.to_owned())))
+    Ok((
+        source.to_owned(),
+        (bucket.to_owned(), name.to_owned()),
+        rewrite,
+    ))
 }
 
 fn string_metadata(value: Option<&JsonValue>) -> BTreeMap<String, String> {
@@ -3223,6 +3244,27 @@ mod tests {
     }
 
     #[test]
+    fn copy_path_splits_at_the_first_marker() {
+        assert_eq!(
+            parse_copy_path("a/src.bin/rewriteTo/b/bucket/o/x/copyTo/b/y/o/z").expect("rewrite"),
+            (
+                "a/src.bin".to_owned(),
+                ("bucket".to_owned(), "x/copyTo/b/y/o/z".to_owned()),
+                true
+            )
+        );
+        assert_eq!(
+            parse_copy_path("a/src.bin/copyTo/b/bucket/o/x/rewriteTo/b/y/o/z").expect("copy"),
+            (
+                "a/src.bin".to_owned(),
+                ("bucket".to_owned(), "x/rewriteTo/b/y/o/z".to_owned()),
+                false
+            )
+        );
+        assert!(parse_copy_path("a/src.bin/moveTo/b/bucket/o/x").is_err());
+    }
+
+    #[test]
     fn browser_sdk_multipart_related_extracts_metadata_and_exact_object_bytes() {
         let boundary = "phase4-browser-boundary";
         let body = format!(
@@ -3424,6 +3466,43 @@ mod tests {
             .await
             .expect("alias copy");
         assert_eq!(alias.status(), StatusCode::OK);
+
+        let canonical_rewrite = runtime
+            .application()
+            .oneshot(request(
+                Method::POST,
+                &format!(
+                    "/storage/v1/b/{ASSETS_BUCKET}/o/admin%2Fresumable-%F0%9F%94%A5.bin/rewriteTo/b/{ASSETS_BUCKET}/o/admin%2Fcopy.bin"
+                ),
+                Body::from("{}"),
+            ))
+            .await
+            .expect("canonical rewrite");
+        assert_eq!(canonical_rewrite.status(), StatusCode::NOT_IMPLEMENTED);
+
+        let rewrite = runtime
+            .application()
+            .oneshot(request(
+                Method::POST,
+                &format!(
+                    "/b/{ASSETS_BUCKET}/o/admin%2Fresumable-%F0%9F%94%A5.bin/rewriteTo/b/{ASSETS_BUCKET}/o/admin%2Fcopy.bin"
+                ),
+                Body::from("{}"),
+            ))
+            .await
+            .expect("alias rewrite");
+        assert_eq!(rewrite.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(rewrite.into_body(), usize::MAX)
+            .await
+            .expect("rewrite body");
+        let body: JsonValue = serde_json::from_slice(&body).expect("rewrite json");
+        assert_eq!(body["kind"], "storage#rewriteResponse");
+        assert_eq!(body["done"], true);
+        assert!(body["totalBytesRewritten"].is_string());
+        assert_eq!(body["totalBytesRewritten"], body["objectSize"]);
+        assert_eq!(body["resource"]["kind"], "storage#object");
+        assert_eq!(body["resource"]["name"], "admin/copy.bin");
+        assert!(body.get("rewriteToken").is_none());
     }
 
     #[tokio::test]

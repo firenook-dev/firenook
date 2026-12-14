@@ -677,6 +677,9 @@ Storage retains uploaded bytes and standard metadata. Gzip downloads follow
 the observed Accept-Encoding/range behavior; uploads are not transcoded.
 Metadata, copy, export/import, pagination past 1,000 entries and missing-object
 browser behavior have independent synthetic official-emulator captures.
+The alias `rewriteTo` route, which `File.copy()` of `@google-cloud/storage` sends,
+copies like `copyTo` and answers `storage#rewriteResponse` with `done: true`
+and no token; the canonical `/storage/v1` forms of both stay 501.
 Two-bucket rules tests use small independent policies, not consumer policies.
 
 The multi-shard metadata fixture is explicitly a **constructed synthetic input
