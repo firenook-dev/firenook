@@ -2960,14 +2960,16 @@ fn parse_content_range(value: &str) -> Option<ContentRange> {
 /// Splits an alias copy path into source, destination and whether it was a
 /// `rewriteTo` (the form `File.copy()` sends) rather than a `copyTo`.
 fn parse_copy_path(path: &str) -> Result<(String, (String, String), bool), StorageApiError> {
-    let (source, destination, rewrite) =
-        if let Some((source, destination)) = path.split_once("/copyTo/b/") {
-            (source, destination, false)
-        } else if let Some((source, destination)) = path.split_once("/rewriteTo/b/") {
-            (source, destination, true)
-        } else {
-            return Err(bad_request("Invalid copy path"));
-        };
+    // The first marker in the path is the delimiter, so a destination name may
+    // contain either marker. shortcut: a source name that contains one is still
+    // split there, because the names arrive decoded; parse the raw path to fix it.
+    let (index, marker) = ["/copyTo/b/", "/rewriteTo/b/"]
+        .into_iter()
+        .filter_map(|marker| path.find(marker).map(|index| (index, marker)))
+        .min()
+        .ok_or_else(|| bad_request("Invalid copy path"))?;
+    let (source, destination) = (&path[..index], &path[index + marker.len()..]);
+    let rewrite = marker == "/rewriteTo/b/";
     let (bucket, name) = destination
         .split_once("/o/")
         .ok_or_else(|| bad_request("Invalid copy destination"))?;
@@ -3239,6 +3241,27 @@ mod tests {
             std::process::id(),
             OffsetDateTime::now_utc().unix_timestamp_nanos()
         ))
+    }
+
+    #[test]
+    fn copy_path_splits_at_the_first_marker() {
+        assert_eq!(
+            parse_copy_path("a/src.bin/rewriteTo/b/bucket/o/x/copyTo/b/y/o/z").expect("rewrite"),
+            (
+                "a/src.bin".to_owned(),
+                ("bucket".to_owned(), "x/copyTo/b/y/o/z".to_owned()),
+                true
+            )
+        );
+        assert_eq!(
+            parse_copy_path("a/src.bin/copyTo/b/bucket/o/x/rewriteTo/b/y/o/z").expect("copy"),
+            (
+                "a/src.bin".to_owned(),
+                ("bucket".to_owned(), "x/rewriteTo/b/y/o/z".to_owned()),
+                false
+            )
+        );
+        assert!(parse_copy_path("a/src.bin/moveTo/b/bucket/o/x").is_err());
     }
 
     #[test]
