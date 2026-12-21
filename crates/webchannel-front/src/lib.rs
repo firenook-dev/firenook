@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::Router;
 use axum::body::{Body, Bytes};
@@ -28,6 +28,7 @@ use firenook_grpc_front::FirestoreService;
 use futures_util::{StreamExt as _, stream};
 use serde_json::{Value as JsonValue, json};
 use tokio::sync::{Mutex as AsyncMutex, Notify, mpsc, watch};
+use tokio::time::Instant;
 
 /// `WebChannel` endpoint used by the Firestore browser SDK for Listen.
 pub const LISTEN_CHANNEL_PATH: &str = "/google.firestore.v1.Firestore/Listen/channel";
@@ -35,7 +36,13 @@ pub const LISTEN_CHANNEL_PATH: &str = "/google.firestore.v1.Firestore/Listen/cha
 pub const WRITE_CHANNEL_PATH: &str = "/google.firestore.v1.Firestore/Write/channel";
 
 const MAXIMUM_CONCURRENT_SESSIONS: usize = 4_096;
-const SESSION_IDLE_TIMEOUT: Duration = Duration::from_mins(30);
+/// How long a session outlives its page. A closed page never terminates its
+/// sessions, and each one re-evaluates its targets on every commit; a page
+/// that only lost its connection asks again within 15 seconds (Closure's
+/// `WebChannelBase`), and one that asks later opens a new session.
+const DETACHED_SESSION_GRACE: Duration = Duration::from_secs(30);
+/// How often the sweep looks for sessions past that grace.
+const SWEEP_EVERY: Duration = Duration::from_secs(10);
 const CAPACITY_EMPTY_SESSION_GRACE: Duration = Duration::from_secs(2);
 const CAPACITY_REPLAY_GRACE: Duration = Duration::from_secs(10);
 const MAXIMUM_UNACKNOWLEDGED_ARRAYS: usize = 4_096;
@@ -257,10 +264,9 @@ impl BackendError {
 
 /// Creates the two `WebChannel` routes with a shared bounded session registry.
 pub fn router<B: Backend>(backend: B) -> Router {
-    let state = AppState {
-        backend,
-        sessions: SessionRegistry::default(),
-    };
+    let sessions = SessionRegistry::default();
+    sessions.spawn_sweep();
+    let state = AppState { backend, sessions };
     Router::new()
         .route(
             LISTEN_CHANNEL_PATH,
@@ -291,10 +297,10 @@ struct RegistryInner {
     sessions: Mutex<HashMap<String, Arc<Session>>>,
 }
 
-/// The router is gone (the server stopped): every session ends with it. A
-/// page that is closed or navigated away never terminates its sessions, and
-/// each one's response task keeps it, and the Firestore stream behind it,
-/// alive until then; that stream holds the store, which a stop must close.
+/// The router is gone (the server stopped): every session ends with it. Each
+/// one's response task keeps it, and the Firestore stream behind it, alive
+/// until then or until the sweep finds its page gone; that stream holds the
+/// store, which a stop must close.
 impl Drop for RegistryInner {
     fn drop(&mut self) {
         let sessions = std::mem::take(
@@ -609,7 +615,7 @@ struct StreamingBackchannel {
 }
 
 async fn long_poll(session: &Arc<Session>, after_id: u64, timeout: Duration) -> Vec<ArrayRecord> {
-    let deadline = tokio::time::Instant::now() + timeout;
+    let deadline = Instant::now() + timeout;
     let mut termination = session.termination.subscribe();
     loop {
         if *termination.borrow() {
@@ -661,7 +667,6 @@ impl SessionRegistry {
         kind: ChannelKind,
         mut backend: BackendChannel,
     ) -> Result<Arc<Session>, ProtocolError> {
-        self.prune_idle();
         let sequence = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         let time = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -757,7 +762,6 @@ impl SessionRegistry {
         kind: ChannelKind,
         gsession_id: Option<&str>,
     ) -> Result<Arc<Session>, ProtocolError> {
-        self.prune_idle();
         let session = mutex_lock(&self.inner.sessions)
             .get(sid)
             .cloned()
@@ -775,15 +779,26 @@ impl SessionRegistry {
         }
     }
 
-    fn prune_idle(&self) {
-        let now = Instant::now();
-        mutex_lock(&self.inner.sessions).retain(|_, session| {
-            let retain = now.saturating_duration_since(mutex_lock(&session.state).last_activity)
-                < SESSION_IDLE_TIMEOUT;
-            if !retain {
-                session.terminate();
+    /// Ends sessions past [`DETACHED_SESSION_GRACE`] until the router is gone.
+    /// It runs on its own because no request follows the last page's close,
+    /// and holds the registry weakly so the router's end still ends it.
+    fn spawn_sweep(&self) {
+        let registry = Arc::downgrade(&self.inner);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(SWEEP_EVERY).await;
+                let Some(registry) = registry.upgrade() else {
+                    return;
+                };
+                let now = Instant::now();
+                mutex_lock(&registry.sessions).retain(|_, session| {
+                    let ended = session.is_detached_for(DETACHED_SESSION_GRACE, now);
+                    if ended {
+                        session.terminate();
+                    }
+                    !ended
+                });
             }
-            retain
         });
     }
 }
@@ -869,7 +884,6 @@ impl Session {
             payload,
             encoded_bytes,
         });
-        state.last_activity = Instant::now();
         drop(state);
         self.notify.notify_waiters();
         Ok(id)
@@ -954,16 +968,18 @@ impl Session {
     }
 
     fn is_reclaimable(&self, now: Instant) -> bool {
-        if self.active_backchannels.load(Ordering::Acquire) > 0 {
-            return false;
-        }
-        let state = mutex_lock(&self.state);
-        let grace = if state.arrays.is_empty() {
+        let grace = if mutex_lock(&self.state).arrays.is_empty() {
             CAPACITY_EMPTY_SESSION_GRACE
         } else {
             CAPACITY_REPLAY_GRACE
         };
-        now.saturating_duration_since(state.last_activity) >= grace
+        self.is_detached_for(grace, now)
+    }
+
+    /// No backchannel, and nothing heard from the page for `grace`.
+    fn is_detached_for(&self, grace: Duration, now: Instant) -> bool {
+        self.active_backchannels.load(Ordering::Acquire) == 0
+            && now.saturating_duration_since(self.last_activity()) >= grace
     }
 
     fn last_activity(&self) -> Instant {
@@ -984,6 +1000,7 @@ impl BackchannelGuard {
 
 impl Drop for BackchannelGuard {
     fn drop(&mut self) {
+        self.session.touch();
         self.session
             .active_backchannels
             .fetch_sub(1, Ordering::AcqRel);
@@ -1238,6 +1255,15 @@ mod tests {
                 requests: request_sender,
                 responses,
             }
+        }
+    }
+
+    fn quiet_backend_channel() -> BackendChannel {
+        let (request_sender, _requests) = mpsc::channel(1);
+        let (_response_sender, responses) = mpsc::channel(1);
+        BackendChannel {
+            requests: request_sender,
+            responses,
         }
     }
 
@@ -1737,15 +1763,6 @@ mod tests {
 
     #[tokio::test]
     async fn capacity_reclaims_only_sessions_beyond_the_reconnect_lease() {
-        fn quiet_backend_channel() -> BackendChannel {
-            let (request_sender, _requests) = mpsc::channel(1);
-            let (_response_sender, responses) = mpsc::channel(1);
-            BackendChannel {
-                requests: request_sender,
-                responses,
-            }
-        }
-
         let registry = SessionRegistry::default();
         let mut sessions = Vec::with_capacity(MAXIMUM_CONCURRENT_SESSIONS);
         for _ in 0..MAXIMUM_CONCURRENT_SESSIONS {
@@ -2067,11 +2084,44 @@ mod tests {
         }
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_session_ends_on_its_own_once_its_page_is_gone() {
+        let registry = SessionRegistry::default();
+        registry.spawn_sweep();
+        let open = || {
+            let session = registry
+                .create(ChannelKind::Listen, quiet_backend_channel())
+                .expect("session should open");
+            (Arc::clone(&session), BackchannelGuard::new(session))
+        };
+        let (watching, _backchannel) = open();
+        let (leaving, backchannel) = open();
+        tokio::time::sleep(Duration::from_hours(1)).await;
+        drop(backchannel);
+
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        assert!(
+            !*leaving.termination.borrow(),
+            "the page may still reconnect"
+        );
+
+        leaving
+            .enqueue(json!([{ "change": 1 }]))
+            .expect("change should enqueue");
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        assert!(
+            *leaving.termination.borrow(),
+            "what the server queues for a closed page must not keep it alive"
+        );
+        assert!(!*watching.termination.borrow());
+        assert_eq!(mutex_lock(&registry.inner.sessions).len(), 1);
+    }
+
     #[tokio::test]
     async fn the_end_of_the_router_ends_every_session() {
         // A page that is closed or navigated away never terminates its
-        // sessions; the suite's stop ends them, so the Firestore streams
-        // behind them let the store close.
+        // sessions; a stop inside their grace ends them, so the Firestore
+        // streams behind them let the store close.
         let backend = EndingBackend::default();
         let application = router(backend.clone());
         open_session(&application, LISTEN_CHANNEL_PATH).await;
