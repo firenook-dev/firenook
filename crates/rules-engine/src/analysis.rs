@@ -678,8 +678,9 @@ fn is_variable(expression: &Expr, expected: &str) -> bool {
 }
 
 /// Whether evaluating `expression` can look at what is being written:
-/// `request.resource`, or the post-write state through `getAfter` and
-/// `existsAfter` (how a batch validates one document against another).
+/// `request.resource`, `request.writeFields`, or the post-write state through
+/// `getAfter` and `existsAfter` (how a batch validates one document against
+/// another).
 /// User functions it calls are followed, each once.
 fn checks_written_data<'p>(
     expression: &Expr,
@@ -687,13 +688,14 @@ fn checks_written_data<'p>(
     followed: &mut BTreeSet<&'p str>,
 ) -> bool {
     let mut checks = |expression: &Expr| checks_written_data(expression, functions, followed);
+    let written = |name: &str| matches!(name, "resource" | "writeFields");
     match &expression.kind {
         ExprKind::Field { base, name } => {
-            (name == "resource" && is_variable(base, "request")) || checks(base)
+            (written(name) && is_variable(base, "request")) || checks(base)
         }
         ExprKind::Index { base, index } => {
             (is_variable(base, "request")
-                && matches!(&index.kind, ExprKind::String(key) if key == "resource"))
+                && matches!(&index.kind, ExprKind::String(key) if written(key)))
                 || checks(base)
                 || checks(index)
         }
@@ -1189,6 +1191,15 @@ mod tests {
     fn unvalidated_write_follows_functions_and_spares_what_cannot_write() {
         let lints = compile(&rules(
             "    function named() { return request.resource.data.keys().hasOnly(['name']); }\n    function valid() { return request.auth != null && named(); }\n    match /profiles/{uid} {\n      allow create: if valid();\n      allow update: if getAfter(/databases/$(database)/documents/profiles/$(uid)).data.v == 2;\n      allow write: if false;\n      allow delete: if request.auth.uid == uid;\n    }",
+        ))
+        .lints();
+        assert!(codes(&lints).is_empty(), "{lints:?}");
+    }
+
+    #[test]
+    fn unvalidated_write_accepts_a_check_of_the_written_fields() {
+        let lints = compile(&rules(
+            "    match /profiles/{uid} {\n      allow update: if request.auth.uid == uid && request.writeFields.hasOnly(['name']);\n    }",
         ))
         .lints();
         assert!(codes(&lints).is_empty(), "{lints:?}");

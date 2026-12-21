@@ -151,7 +151,15 @@ describe('allow', () => {
 describe('members', () => {
   it('lists the request', async () => {
     const result = await complete(ORDERS(`request.${CARET}`))
-    expect(labels(result)).toEqual(['auth', 'method', 'path', 'query', 'resource', 'time'])
+    expect(labels(result)).toEqual([
+      'auth',
+      'method',
+      'path',
+      'query',
+      'resource',
+      'time',
+      'writeFields',
+    ])
     expect(option(result, 'time').detail).toBe('timestamp')
     expect(option(result, 'resource').info).toMatch(/write/)
   })
