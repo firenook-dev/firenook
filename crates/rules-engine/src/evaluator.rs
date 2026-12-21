@@ -1200,7 +1200,7 @@ impl<'a, 'observer, A: DocumentAccess + ?Sized> Evaluator<'a, 'observer, A> {
                     _ => Err(RuntimeError::new("path() requires a string")),
                 }
             }
-            "get" | "exists" | "getAfter"
+            "get" | "exists" | "getAfter" | "existsAfter"
                 if self.request.service == RulesService::FirebaseStorage =>
             {
                 // Storage rules reach Cloud Firestore only through the
@@ -1209,20 +1209,18 @@ impl<'a, 'observer, A: DocumentAccess + ?Sized> Evaluator<'a, 'observer, A> {
                     "Function not found error: Name: [{name}]"
                 )))
             }
-            "get" | "exists" | "getAfter" => {
+            "get" | "exists" | "getAfter" | "existsAfter" => {
                 let argument = one_argument(name, arguments)?;
                 if argument.is_symbolic() {
                     return Ok(EvalValue::Unknown);
                 }
                 let path = data_path(argument)?;
-                let after = name == "getAfter";
+                let after = matches!(name, "getAfter" | "existsAfter");
                 let resource = self.document(path, after, true)?;
-                if name == "exists" {
+                if matches!(name, "exists" | "existsAfter") {
                     Ok(EvalValue::Data(Value::Bool(resource.is_some())))
                 } else {
-                    resource.map(EvalValue::Resource).ok_or_else(|| {
-                        RuntimeError::new("document access returned a missing resource")
-                    })
+                    Ok(resource.map_or(EvalValue::Data(Value::Null), EvalValue::Resource))
                 }
             }
             _ => Err(RuntimeError::new(format!(
