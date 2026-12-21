@@ -6,7 +6,7 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use md5::{Digest as _, Md5};
 use regex::Regex;
 use sha2::Sha256;
-use time::{Date, Month};
+use time::{Date, Month, OffsetDateTime};
 
 use crate::ast::{
     BinaryOperator, Expr, ExprKind, Function, MatchBlock, Operation, PathPart, PatternSegment,
@@ -2793,6 +2793,14 @@ fn timestamp_namespace(name: &str, arguments: Vec<EvalValue>) -> Result<EvalValu
                 .map_err(|error| RuntimeError::new(format!("invalid date: {error}")))?;
             Ok(EvalValue::Data(Value::Timestamp(
                 Timestamp::from_offset_date_time(date.midnight().assume_utc()),
+            )))
+        }
+        "value" => {
+            let millis = data_integer(one_argument(name, arguments)?)?;
+            let instant = OffsetDateTime::from_unix_timestamp_nanos(i128::from(millis) * 1_000_000)
+                .map_err(|error| RuntimeError::new(format!("invalid timestamp: {error}")))?;
+            Ok(EvalValue::Data(Value::Timestamp(
+                Timestamp::from_offset_date_time(instant),
             )))
         }
         _ => Err(RuntimeError::new(format!(
