@@ -12,8 +12,8 @@
 //! run builds its evaluator request through the same code the REST front
 //! builds a real one with (the document key, a non-mutating write preview,
 //! the decoded structured query), so its verdict is the one a client would
-//! get; only a replay of a recorded decision substitutes the document it
-//! recorded for the store's current one.
+//! get; only a replay of a recorded decision substitutes the document and the
+//! `request.writeFields` it recorded.
 //!
 //! Rendered values follow the rules language: `null`, `true`, `42`, `1.0`,
 //! `"text"`, `[1, 2]`, `{plan: "pro", seats: 11}`, timestamps in RFC 3339,
@@ -38,13 +38,14 @@ use firenook_rules_runtime::{
     Authorization, DecisionOutcome, DryRunOperation, DryRunRequest, DryRunRules, RetainedDecision,
     RulesRuntime, prepare_dry_run,
 };
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as JsonValue, json};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use ts_rs::TS;
 
 use crate::api_error::ApiError;
+use crate::double_option;
 
 /// Requests one dry run may carry.
 const MAX_REQUESTS: usize = 200;
@@ -231,36 +232,26 @@ pub struct EvaluateRequest {
     pub query: Option<EvaluateQuery>,
     /// Replay: the document before, as recorded (`null`: it did not exist).
     /// Absent reads the store now.
-    #[serde(default, skip_serializing_if = "Recorded::is_absent")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "double_option"
+    )]
     #[ts(optional = nullable, as = "Option<BTreeMap<String, FirestoreRestValue>>")]
-    pub resource: Recorded<RestFields>,
+    pub resource: Option<Option<RestFields>>,
     /// Replay of a create or update: `request.writeFields` as recorded.
     /// Absent is what the request's own fields give.
-    #[serde(default, skip_serializing_if = "Recorded::is_absent")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "double_option"
+    )]
     #[ts(optional = nullable, as = "Option<Vec<String>>")]
-    pub write_fields: Recorded<Vec<String>>,
+    pub write_fields: Option<Option<Vec<String>>>,
     /// Replay: `request.time`, RFC 3339. Absent is now.
     #[serde(default)]
     #[ts(optional = nullable)]
     pub time: Option<String>,
-}
-
-/// What a replay recorded, where `null` and absent mean different things:
-/// `Some(None)` was null when the decision was made, `None` was not recorded.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
-pub struct Recorded<T>(pub Option<Option<T>>);
-
-impl<T> Recorded<T> {
-    const fn is_absent(&self) -> bool {
-        self.0.is_none()
-    }
-}
-
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for Recorded<T> {
-    // Only called when the field is present; `#[serde(default)]` covers absent.
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Option::deserialize(deserializer).map(|value| Self(Some(value)))
-    }
 }
 
 /// `POST /rules/evaluate`.
@@ -566,7 +557,7 @@ impl RulesEvaluator {
         if request.data.is_some() && !writes {
             return Err("data is only for create and update".to_owned());
         }
-        if !request.write_fields.is_absent() && !writes {
+        if request.write_fields.is_some() && !writes {
             return Err("writeFields is only for create and update".to_owned());
         }
         if request.remove_keys.is_some() && request.method != RulesMethod::Update {
@@ -605,7 +596,7 @@ impl RulesEvaluator {
             },
             RulesMethod::Delete => DryRunOperation::Delete(key()?),
         };
-        let before = match &request.resource.0 {
+        let before = match &request.resource {
             None => None,
             Some(None) => Some(None),
             Some(Some(fields)) => Some(Some(firenook_rest_front::document_fields(fields)?)),
@@ -620,7 +611,7 @@ impl RulesEvaluator {
                     None => now(),
                 },
                 before,
-                write_fields: request.write_fields.0.clone(),
+                write_fields: request.write_fields.clone(),
             },
         })
     }
@@ -864,13 +855,9 @@ fn replayable(decision: &RetainedDecision) -> EvaluateRequest {
                 .limit
                 .map(|limit| u32::try_from(limit).unwrap_or(u32::MAX)),
         }),
-        resource: Recorded(
-            (method != RulesMethod::List).then(|| fields(request.resource.as_ref())),
-        ),
-        write_fields: Recorded(
-            matches!(method, RulesMethod::Create | RulesMethod::Update)
-                .then(|| request.write_fields.clone()),
-        ),
+        resource: (method != RulesMethod::List).then(|| fields(request.resource.as_ref())),
+        write_fields: matches!(method, RulesMethod::Create | RulesMethod::Update)
+            .then(|| request.write_fields.clone()),
         time: Some(rfc3339(request.time)),
     }
 }

@@ -14,6 +14,7 @@ mod auth;
 mod blocking;
 mod compute;
 mod databases;
+mod double_option;
 mod entity;
 mod explain;
 mod filter;
@@ -101,7 +102,7 @@ pub use rules::{
 };
 pub use rules_eval::{
     AllowTrace, DecisionDetail, EvaluateAuth, EvaluateFieldReference, EvaluateOrder, EvaluateQuery,
-    EvaluateRequest, EvaluateResult, ExplainStep, FirestoreRestValue, ImpactFlip, Recorded,
+    EvaluateRequest, EvaluateResult, ExplainStep, FirestoreRestValue, ImpactFlip,
     RulesEvaluateBody, RulesEvaluation, RulesEvaluator, RulesImpact, RulesImpactBody, RulesMethod,
     RulesOutcome,
 };
