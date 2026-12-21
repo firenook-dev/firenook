@@ -98,7 +98,7 @@ pub enum DryRunOperation {
 }
 
 /// A dry-run request: the operation, who asks, when, and — for a replay —
-/// the document as it was.
+/// the document as it was and the fields the write named.
 #[derive(Clone, Debug)]
 pub struct DryRunRequest {
     /// What is asked.

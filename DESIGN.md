@@ -315,6 +315,13 @@ Multi-target listeners retain checkpoint and expired-resume behavior across
 reconnections. Unknown-SID, concurrent writes, Unicode and global checkpoint
 contracts have separate fixtures/regressions.
 
+A session lives while its page holds a backchannel and for 30 seconds after:
+a closed page never terminates its sessions, and every commit evaluates the
+rules of every target they keep. What the server queues is not activity. The
+30 seconds are Firenook's own choice, not a recorded one; they cover the first
+retry of Closure's `WebChannelBase` (5 to 15 seconds). A page that returns
+later is answered Unknown SID and opens a new session.
+
 Java emulator captures and production Firestore captures are independent
 oracles. Where they diverge, tests name the target rather than silently treating
 emulator behavior as production behavior. Rules query fixtures cover potential
@@ -467,9 +474,11 @@ is integer zero. The ordinary
 query profile has false distinct/select-only-keys flags; this is not coverage
 of projections, grouping or additional planner modes.
 
-Write metadata borrows the decoded write at its existing preview/evaluation
+Write metadata comes from the decoded write at its existing preview/evaluation
 boundary. It reports the ordered mask/transform path union and transform-only
-paths, escaping literal dots within field segments. Full replacement without
+paths, escaping literal dots within field segments. The union is part of the
+evaluation request: rules read it as `request.writeFields`, which the public
+reference does not list, and the event shows the value the rules saw. Full replacement without
 transforms has a null mask; replacement with transforms lists those paths; an
 explicit empty mask is an empty list object. Read projection masks remain null
 in diagnostics, as captured—not a claim that the actual projection is ignored.

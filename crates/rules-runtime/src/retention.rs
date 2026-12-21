@@ -124,7 +124,7 @@ impl RetainedDecision {
     }
 
     /// Bytes this entry is charged against the byte budget: its documents,
-    /// auth and query values. Its ruleset's source is charged apart, once
+    /// auth, written field paths and query values. Its ruleset's source is charged apart, once
     /// for every decision it made.
     fn charged_bytes(&self) -> usize {
         let request = &self.request;

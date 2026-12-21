@@ -2305,8 +2305,8 @@ identity), minted as a custom identity's token; data typed by
 `toStructuredQuery` — and `POST /rules/evaluate` runs it against the
 **editor's text** (a dry run: nothing committed or recorded), again on
 every edit. "Try in the playground" loads a decision's replayable
-`request` (recorded auth, before-document, time) and runs it on arrival;
-a decision past the retained window is tried from its summary. Tests
+`request` (recorded auth, before-document, `writeFields`, time) and runs
+it on arrival; editing the data drops the recorded `writeFields`; a decision past the retained window is tried from its summary. Tests
 saved before the picker (`{ kind: 'user', claims: '…' }`) are revived as
 the custom identities they were.
 
