@@ -1,7 +1,4 @@
 //! Oracle-backed domain and mutation metadata, independent of evaluation.
-use std::collections::BTreeSet;
-
-use firenook_core_store::FieldPath;
 use firenook_rules_engine::QueryScope;
 
 use super::*;
@@ -186,62 +183,25 @@ impl Serialize for Orders<'_> {
     }
 }
 
-pub(super) struct WritePaths<'a> {
-    pub write: Option<&'a Write>,
-    pub transforms_only: bool,
-}
-impl Serialize for WritePaths<'_> {
+/// A list of field paths as the request event writes it: null, an empty
+/// `listValue`, or a `listValue` of strings.
+pub(super) struct FieldPaths<'a>(pub Option<&'a [String]>);
+impl Serialize for FieldPaths<'_> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        struct Paths<'a>(BTreeSet<&'a FieldPath>);
-        impl Serialize for Paths<'_> {
-            fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-                s.collect_seq(self.0.iter().map(|p| FieldName(p)))
-            }
-        }
         #[derive(Serialize)]
-        struct Values<T> {
-            values: T,
+        struct Values<'a> {
+            values: Vec<TypedString<'a>>,
         }
-        let (mask, transforms) = match self.write {
-            Some(Write::Patch {
-                update_mask,
-                transforms,
-                ..
-            }) => (Some(update_mask.as_slice()), transforms.as_slice()),
-            Some(Write::Set { transforms, .. }) => (None, transforms.as_slice()),
-            _ => (None, &[][..]),
-        };
-        let mut paths: BTreeSet<&FieldPath> = transforms.iter().map(|t| &t.path).collect();
-        if !self.transforms_only
-            && let Some(mask) = mask
-        {
-            paths.extend(mask);
+        match self.0 {
+            None => Typed(&Value::Null).serialize(s),
+            Some([]) => tagged(s, "listValue", &Empty {}),
+            Some(paths) => tagged(
+                s,
+                "listValue",
+                &Values {
+                    values: paths.iter().map(|path| TypedString(path)).collect(),
+                },
+            ),
         }
-        if paths.is_empty() && (self.transforms_only || mask.is_none()) {
-            return Typed(&Value::Null).serialize(s);
-        }
-        if paths.is_empty() {
-            return tagged(s, "listValue", &Empty {});
-        }
-        tagged(
-            s,
-            "listValue",
-            &Values {
-                values: Paths(paths),
-            },
-        )
-    }
-}
-struct FieldName<'a>(&'a FieldPath);
-impl Serialize for FieldName<'_> {
-    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let escaped = self
-            .0
-            .segments()
-            .iter()
-            .map(|s| s.replace('\\', "\\\\").replace('.', "\\."))
-            .collect::<Vec<_>>()
-            .join(".");
-        TypedString(&escaped).serialize(s)
     }
 }

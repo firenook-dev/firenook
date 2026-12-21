@@ -469,13 +469,12 @@ fn replacement_transform_and_empty_mask_metadata_match_the_additional_live_captu
     for (write, message) in [(replacement, 21), (empty, 23)] {
         let expected =
             &fixture["messages"][message]["rulesContext"]["request"]["mapValue"]["fields"];
-        for (transforms_only, field) in [(false, "writeFields"), (true, "transforms")] {
+        for (paths, field) in [
+            (crate::write_field_paths(&write), "writeFields"),
+            (crate::transform_paths(&write), "transforms"),
+        ] {
             assert_eq!(
-                serde_json::to_value(metadata::WritePaths {
-                    write: Some(&write),
-                    transforms_only
-                })
-                .unwrap(),
+                serde_json::to_value(metadata::FieldPaths(paths.as_deref())).unwrap(),
                 expected[field]
             );
         }

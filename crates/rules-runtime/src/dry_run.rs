@@ -250,21 +250,7 @@ fn through_preview(
             if snapshot.get(&key).is_none() {
                 return Err(missing(&key));
             }
-            let update_mask = fields
-                .keys()
-                .chain(&remove)
-                .map(|name| {
-                    FieldPath::top(name.clone())
-                        .map_err(|_| DryRunError(format!("{name:?} is not a field name")))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            Write::Patch {
-                key,
-                fields,
-                update_mask,
-                transforms: Vec::new(),
-                precondition: Precondition::Exists(true),
-            }
+            update(key, fields, &remove)?
         }
         DryRunOperation::Delete(key) => Write::Delete {
             key,
@@ -295,6 +281,25 @@ fn through_preview(
     })
 }
 
+/// The patch a client's update sends: `fields` and `remove` are its mask.
+fn update(key: DocumentKey, fields: Fields, remove: &[String]) -> Result<Write, DryRunError> {
+    let update_mask = fields
+        .keys()
+        .chain(remove)
+        .map(|name| {
+            FieldPath::top(name.clone())
+                .map_err(|_| DryRunError(format!("{name:?} is not a field name")))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Write::Patch {
+        key,
+        fields,
+        update_mask,
+        transforms: Vec::new(),
+        precondition: Precondition::Exists(true),
+    })
+}
+
 /// A recorded write replayed over the document it recorded, not the store's
 /// current one: the after-document is the same top-level merge the store's
 /// preview applies.
@@ -304,13 +309,13 @@ fn replayed_write(
     time: StoreTimestamp,
     before: Option<Fields>,
 ) -> Result<PreparedRequest, DryRunError> {
-    let (operation, key, after) = match operation {
+    let (operation, key, after, write_fields) = match operation {
         DryRunOperation::Create { key, fields } => {
             if before.is_some() {
                 return Err(already_exists(&key));
             }
             let after = recorded(&key, &fields, Some(time), Some(time));
-            (RequestOperation::Create, key, Some(after))
+            (RequestOperation::Create, key, Some(after), None)
         }
         DryRunOperation::Update {
             key,
@@ -320,14 +325,16 @@ fn replayed_write(
             let Some(mut merged) = before.clone() else {
                 return Err(missing(&key));
             };
+            let write_fields =
+                crate::write_field_paths(&update(key.clone(), fields.clone(), &remove)?);
             for name in &remove {
                 merged.remove(name);
             }
             merged.extend(fields);
             let after = recorded(&key, &merged, None, Some(time));
-            (RequestOperation::Update, key, Some(after))
+            (RequestOperation::Update, key, Some(after), write_fields)
         }
-        DryRunOperation::Delete(key) => (RequestOperation::Delete, key, None),
+        DryRunOperation::Delete(key) => (RequestOperation::Delete, key, None, None),
         DryRunOperation::Get(_) | DryRunOperation::List { .. } => {
             unreachable!("reads are prepared without a write preview")
         }
@@ -335,6 +342,7 @@ fn replayed_write(
     let mut request = EvaluationRequest::new(operation, rules_path(&key), rules_timestamp(time));
     request.resource = before.map(|fields| recorded(&key, &fields, None, None));
     request.request_resource = after;
+    request.write_fields = write_fields;
     let access =
         EvaluationAccess::replaying(snapshot.clone(), key.database().project_id(), &request);
     Ok(PreparedRequest { request, access })
@@ -354,14 +362,16 @@ pub(crate) fn write_requests(
             let (operation, key) = write_operation(write, snapshot);
             let current = snapshot.get(&key);
             let proposed = preview.get(&key);
-            evaluation_request(
+            let mut request = evaluation_request(
                 operation,
                 &key,
                 time,
                 current.as_deref(),
                 proposed.as_deref(),
                 RulesQuery::default(),
-            )
+            );
+            request.write_fields = crate::write_field_paths(write);
+            request
         })
         .collect()
 }

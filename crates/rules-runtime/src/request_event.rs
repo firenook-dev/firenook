@@ -478,19 +478,11 @@ impl Serialize for RequestFields<'_> {
                 }
             }
             _ => {
-                map.serialize_entry(
-                    "transforms",
-                    &metadata::WritePaths {
-                        write: self.0.metadata.write,
-                        transforms_only: true,
-                    },
-                )?;
+                let transforms = self.0.metadata.write.and_then(crate::transform_paths);
+                map.serialize_entry("transforms", &metadata::FieldPaths(transforms.as_deref()))?;
                 map.serialize_entry(
                     "writeFields",
-                    &metadata::WritePaths {
-                        write: self.0.metadata.write,
-                        transforms_only: false,
-                    },
+                    &metadata::FieldPaths(request.write_fields.as_deref()),
                 )?;
                 map.serialize_entry("readFields", &Typed(&Value::Null))?;
                 if let Some(resource) = &request.request_resource {
