@@ -110,6 +110,9 @@ pub struct DryRunRequest {
     /// The document before the operation as a replay recorded it
     /// (`Some(None)`: it did not exist); `None` reads the store now.
     pub before: Option<Option<Fields>>,
+    /// `request.writeFields` as a replay recorded it (`Some(None)`: null);
+    /// `None` is what the operation names.
+    pub write_fields: Option<Option<Vec<String>>>,
 }
 
 /// A request ready to evaluate, with the view its `get()`, `exists()` and
@@ -186,6 +189,7 @@ pub fn prepare_dry_run(
         auth,
         time,
         before,
+        write_fields,
     } = request;
     let mut prepared = match (operation, before) {
         (DryRunOperation::Get(key), before) => {
@@ -225,6 +229,9 @@ pub fn prepare_dry_run(
         (operation, Some(before)) => replayed_write(snapshot, operation, time, before)?,
     };
     prepared.request.auth = auth;
+    if let Some(write_fields) = write_fields {
+        prepared.request.write_fields = write_fields;
+    }
     Ok(prepared)
 }
 
@@ -250,7 +257,14 @@ fn through_preview(
             if snapshot.get(&key).is_none() {
                 return Err(missing(&key));
             }
-            update(key, fields, &remove)?
+            let update_mask = update_mask(&fields, &remove)?;
+            Write::Patch {
+                key,
+                fields,
+                update_mask,
+                transforms: Vec::new(),
+                precondition: Precondition::Exists(true),
+            }
         }
         DryRunOperation::Delete(key) => Write::Delete {
             key,
@@ -281,23 +295,16 @@ fn through_preview(
     })
 }
 
-/// The patch a client's update sends: `fields` and `remove` are its mask.
-fn update(key: DocumentKey, fields: Fields, remove: &[String]) -> Result<Write, DryRunError> {
-    let update_mask = fields
+/// The mask a client's update sends: the fields it sets and those it removes.
+fn update_mask(fields: &Fields, remove: &[String]) -> Result<Vec<FieldPath>, DryRunError> {
+    fields
         .keys()
         .chain(remove)
         .map(|name| {
             FieldPath::top(name.clone())
                 .map_err(|_| DryRunError(format!("{name:?} is not a field name")))
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(Write::Patch {
-        key,
-        fields,
-        update_mask,
-        transforms: Vec::new(),
-        precondition: Precondition::Exists(true),
-    })
+        .collect()
 }
 
 /// A recorded write replayed over the document it recorded, not the store's
@@ -309,13 +316,14 @@ fn replayed_write(
     time: StoreTimestamp,
     before: Option<Fields>,
 ) -> Result<PreparedRequest, DryRunError> {
-    let (operation, key, after, write_fields) = match operation {
+    let mut write_fields = None;
+    let (operation, key, after) = match operation {
         DryRunOperation::Create { key, fields } => {
             if before.is_some() {
                 return Err(already_exists(&key));
             }
             let after = recorded(&key, &fields, Some(time), Some(time));
-            (RequestOperation::Create, key, Some(after), None)
+            (RequestOperation::Create, key, Some(after))
         }
         DryRunOperation::Update {
             key,
@@ -325,16 +333,17 @@ fn replayed_write(
             let Some(mut merged) = before.clone() else {
                 return Err(missing(&key));
             };
-            let write_fields =
-                crate::write_field_paths(&update(key.clone(), fields.clone(), &remove)?);
+            write_fields = Some(crate::rules_field_paths(
+                update_mask(&fields, &remove)?.iter(),
+            ));
             for name in &remove {
                 merged.remove(name);
             }
             merged.extend(fields);
             let after = recorded(&key, &merged, None, Some(time));
-            (RequestOperation::Update, key, Some(after), write_fields)
+            (RequestOperation::Update, key, Some(after))
         }
-        DryRunOperation::Delete(key) => (RequestOperation::Delete, key, None, None),
+        DryRunOperation::Delete(key) => (RequestOperation::Delete, key, None),
         DryRunOperation::Get(_) | DryRunOperation::List { .. } => {
             unreachable!("reads are prepared without a write preview")
         }

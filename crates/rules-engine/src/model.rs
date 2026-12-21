@@ -58,6 +58,15 @@ impl From<&str> for Value {
     }
 }
 
+/// Field paths as Rules see them: a list of strings, or null.
+impl From<Option<&[String]>> for Value {
+    fn from(paths: Option<&[String]>) -> Self {
+        paths.map_or(Self::Null, |paths| {
+            Self::List(paths.iter().cloned().map(Self::String).collect())
+        })
+    }
+}
+
 /// A UTC timestamp with nanosecond precision.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub struct Timestamp {
@@ -436,8 +445,7 @@ pub struct EvaluationRequest {
     /// Query shape exposed as `request.query` under Cloud Firestore.
     pub query: Query,
     /// Field paths a Cloud Firestore write names, exposed as
-    /// `request.writeFields`: the update mask with the transformed fields, or
-    /// `None` (null) for a full replacement and for every read.
+    /// `request.writeFields`; `None` is null.
     pub write_fields: Option<Vec<String>>,
     /// Stored object exposed as `resource` under Firebase Storage.
     pub storage_resource: Option<StorageObject>,

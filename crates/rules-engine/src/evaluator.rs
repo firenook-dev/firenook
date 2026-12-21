@@ -1001,7 +1001,7 @@ impl<'a, 'observer, A: DocumentAccess + ?Sized> Evaluator<'a, 'observer, A> {
                     Ok(EvalValue::Query(self.request.query.clone()))
                 }
                 "writeFields" if self.request.service == RulesService::CloudFirestore => {
-                    Ok(EvalValue::Data(write_fields(self.request)))
+                    Ok(EvalValue::Data(self.request.write_fields.as_deref().into()))
                 }
                 _ => Err(RuntimeError::new(format!(
                     "request field {name:?} does not exist"
@@ -1516,13 +1516,6 @@ fn operation_name(operation: RequestOperation) -> &'static str {
         RequestOperation::Update => "update",
         RequestOperation::Delete => "delete",
     }
-}
-
-/// `request.writeFields`: the field paths the write names, or null.
-fn write_fields(request: &EvaluationRequest) -> Value {
-    request.write_fields.as_ref().map_or(Value::Null, |fields| {
-        Value::List(fields.iter().cloned().map(Value::String).collect())
-    })
 }
 
 /// The map returned by `firestore.get` under `service firebase.storage`:

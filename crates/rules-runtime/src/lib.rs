@@ -817,11 +817,10 @@ pub fn evaluation_request(
 }
 
 /// The field paths a write names, as the official emulator exposes them in
-/// `request.writeFields` (developer-tools-request-metadata-v1): a patch lists
-/// its update mask and its transformed fields, a replacement lists only its
-/// transformed fields, and a replacement without transforms is `None` (null),
-/// as is every other write.
-pub(crate) fn write_field_paths(write: &Write) -> Option<Vec<String>> {
+/// `request.writeFields` (developer-tools-request-metadata-v1): a patch's
+/// update mask with its transformed fields; for any other write, its
+/// transformed fields, or `None` (null) without any.
+fn write_field_paths(write: &Write) -> Option<Vec<String>> {
     match write {
         Write::Patch {
             update_mask,
@@ -835,12 +834,15 @@ pub(crate) fn write_field_paths(write: &Write) -> Option<Vec<String>> {
 }
 
 /// The transformed field paths of a write, or `None` when it has none.
-pub(crate) fn transform_paths(write: &Write) -> Option<Vec<String>> {
-    let transforms = match write {
-        Write::Patch { transforms, .. } | Write::Set { transforms, .. } => transforms.as_slice(),
-        _ => &[],
-    };
-    (!transforms.is_empty()).then(|| rules_field_paths(transforms.iter().map(|t| &t.path)))
+fn transform_paths(write: &Write) -> Option<Vec<String>> {
+    match write {
+        Write::Patch { transforms, .. } | Write::Set { transforms, .. }
+            if !transforms.is_empty() =>
+        {
+            Some(rules_field_paths(transforms.iter().map(|t| &t.path)))
+        }
+        _ => None,
+    }
 }
 
 /// Field paths as Rules name them, sorted and without repeats: segments
@@ -1432,6 +1434,7 @@ mod tests {
             auth: None,
             time: StoreTimestamp::new(1_788_200_100, 0).expect("time"),
             before,
+            write_fields: None,
         };
         for before in [None, Some(Some(before))] {
             let prepared = prepare_dry_run(&store.snapshot(), update(before)).expect("prepared");

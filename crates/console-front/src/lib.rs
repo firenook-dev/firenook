@@ -101,7 +101,7 @@ pub use rules::{
 };
 pub use rules_eval::{
     AllowTrace, DecisionDetail, EvaluateAuth, EvaluateFieldReference, EvaluateOrder, EvaluateQuery,
-    EvaluateRequest, EvaluateResult, ExplainStep, FirestoreRestValue, ImpactFlip, RecordedResource,
+    EvaluateRequest, EvaluateResult, ExplainStep, FirestoreRestValue, ImpactFlip, Recorded,
     RulesEvaluateBody, RulesEvaluation, RulesEvaluator, RulesImpact, RulesImpactBody, RulesMethod,
     RulesOutcome,
 };

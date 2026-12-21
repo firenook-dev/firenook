@@ -535,6 +535,42 @@ async fn a_recorded_denial_is_explained_and_replays_to_the_same_outcome() {
 }
 
 #[tokio::test]
+async fn a_recorded_write_replays_with_the_fields_it_named() {
+    let harness = Harness::new(
+        "rules_version = '2'; service cloud.firestore { match /databases/{database}/documents { match /notes/{note} { allow create: if request.writeFields.hasOnly(['owner', 'title']); allow update: if request.writeFields.hasOnly(['title']); } } }",
+    );
+    for (path, fields) in [
+        (
+            "/notes/n9?updateMask.fieldPaths=owner&updateMask.fieldPaths=title",
+            json!({ "owner": string("u1"), "title": string("a") }),
+        ),
+        (
+            "/notes/n9?updateMask.fieldPaths=title",
+            json!({ "title": string("b") }),
+        ),
+    ] {
+        let (status, body) = harness
+            .rest(
+                Method::PATCH,
+                path,
+                Some("u1"),
+                Some(json!({ "fields": fields })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    for id in harness.recorded_ids().await {
+        let (_, detail) = harness
+            .console(Method::GET, &format!("/rules/decisions/{id}"), None)
+            .await;
+        let (_, replay) = harness
+            .evaluate(json!({ "requests": [detail["request"]] }))
+            .await;
+        assert_eq!(replay["results"][0]["outcome"], "allow", "{replay}");
+    }
+}
+
+#[tokio::test]
 async fn recorded_writes_replay_against_the_document_they_saw() {
     let harness = Harness::new(NOTES);
     let (status, _) = harness

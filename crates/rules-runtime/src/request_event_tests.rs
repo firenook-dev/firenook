@@ -474,7 +474,7 @@ fn replacement_transform_and_empty_mask_metadata_match_the_additional_live_captu
             (crate::transform_paths(&write), "transforms"),
         ] {
             assert_eq!(
-                serde_json::to_value(metadata::FieldPaths(paths.as_deref())).unwrap(),
+                serde_json::to_value(Typed(&paths.as_deref().into())).unwrap(),
                 expected[field]
             );
         }

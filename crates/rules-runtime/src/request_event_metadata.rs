@@ -182,26 +182,3 @@ impl Serialize for Orders<'_> {
         }
     }
 }
-
-/// A list of field paths as the request event writes it: null, an empty
-/// `listValue`, or a `listValue` of strings.
-pub(super) struct FieldPaths<'a>(pub Option<&'a [String]>);
-impl Serialize for FieldPaths<'_> {
-    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct Values<'a> {
-            values: Vec<TypedString<'a>>,
-        }
-        match self.0 {
-            None => Typed(&Value::Null).serialize(s),
-            Some([]) => tagged(s, "listValue", &Empty {}),
-            Some(paths) => tagged(
-                s,
-                "listValue",
-                &Values {
-                    values: paths.iter().map(|path| TypedString(path)).collect(),
-                },
-            ),
-        }
-    }
-}

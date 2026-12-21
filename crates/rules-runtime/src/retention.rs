@@ -141,6 +141,12 @@ impl RetainedDecision {
             + request.resource.as_ref().map_or(0, resource_bytes)
             + request.request_resource.as_ref().map_or(0, resource_bytes)
             + auth
+            + request
+                .write_fields
+                .iter()
+                .flatten()
+                .map(|path| size_of::<String>() + path.len())
+                .sum::<usize>()
             + request.query.filter.as_ref().map_or(0, filter_bytes)
     }
 }
