@@ -3,6 +3,7 @@ import {
   EMPTY_FORM,
   describeForm,
   formFromRequest,
+  patchForm,
   pathProblem,
   toEvaluateRequest,
 } from './requests'
@@ -140,4 +141,23 @@ describe('a playground request', () => {
       time: '2026-09-20T09:00:00Z',
     })
   })
+
+  it.each([{ writeFields: ['seats'] }, { writeFields: null }])(
+    'replays the recorded $writeFields until the data changes',
+    ({ writeFields }) => {
+      const form = formFromRequest(
+        {
+          method: 'update',
+          path: 'users/u1',
+          data: { seats: { integerValue: '11' } },
+          writeFields,
+        },
+        'r-1',
+      )
+      expect(toEvaluateRequest(form, P, D)).toMatchObject({ request: { writeFields } })
+      const edited = toEvaluateRequest(patchForm(form, { data: '{"plan": "pro"}' }), P, D)
+      if (!('request' in edited)) throw new Error(edited.error)
+      expect(edited.request).not.toHaveProperty('writeFields')
+    },
+  )
 })

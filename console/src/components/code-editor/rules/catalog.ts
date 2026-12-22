@@ -114,6 +114,11 @@ export const PROPERTIES: Partial<Record<Kind, readonly Entry[]>> = {
       'timestamp',
       'When the service received the request. In a write that sets a server timestamp, equal to it.',
     ),
+    prop(
+      'writeFields',
+      'list',
+      'The field paths the write names: its update mask and transformed fields. null when it replaces the whole document. Not in the public reference.',
+    ),
   ],
   auth: [
     prop('uid', 'string', 'The UID of the requesting user.'),

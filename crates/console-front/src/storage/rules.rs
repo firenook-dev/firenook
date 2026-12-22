@@ -29,6 +29,7 @@ use super::StorageRoutes;
 use super::files::StorageRulesMode;
 use crate::api_error::ApiError;
 use crate::blocking::blocking;
+use crate::double_option;
 use crate::json::ConsoleJson;
 use crate::rules::{
     GoverningMatch, RulesDiagnostic, RulesOrigin, RulesOutline, RulesVersion, UnusedMatch,
@@ -151,35 +152,6 @@ pub(crate) struct StorageFolderRules {
     /// Folders below this one hold files but sit past the analysis depth;
     /// they were not probed.
     pub deeper: bool,
-}
-
-/// Each standard field: absent leaves it, null clears it, a string sets it.
-#[allow(
-    clippy::option_option,
-    reason = "absent, null and a value mean three different things on the wire"
-)]
-pub(crate) mod double_option {
-    use serde::{Deserialize, Deserializer, Serializer};
-
-    #[allow(
-        clippy::ref_option,
-        reason = "serde's serialize_with hands the field by reference"
-    )]
-    pub(crate) fn serialize<S: Serializer>(
-        value: &Option<Option<String>>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        match value {
-            Some(Some(text)) => serializer.serialize_str(text),
-            Some(None) | None => serializer.serialize_none(),
-        }
-    }
-
-    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Option<Option<String>>, D::Error> {
-        Option::<String>::deserialize(deserializer).map(Some)
-    }
 }
 
 /// What an upload or metadata change proposes. Absent and null survive the

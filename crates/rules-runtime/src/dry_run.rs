@@ -98,7 +98,7 @@ pub enum DryRunOperation {
 }
 
 /// A dry-run request: the operation, who asks, when, and — for a replay —
-/// the document as it was.
+/// the document as it was and the fields the write named.
 #[derive(Clone, Debug)]
 pub struct DryRunRequest {
     /// What is asked.
@@ -110,6 +110,9 @@ pub struct DryRunRequest {
     /// The document before the operation as a replay recorded it
     /// (`Some(None)`: it did not exist); `None` reads the store now.
     pub before: Option<Option<Fields>>,
+    /// `request.writeFields` as a replay recorded it (`Some(None)`: null);
+    /// `None` is what the operation names.
+    pub write_fields: Option<Option<Vec<String>>>,
 }
 
 /// A request ready to evaluate, with the view its `get()`, `exists()` and
@@ -186,6 +189,7 @@ pub fn prepare_dry_run(
         auth,
         time,
         before,
+        write_fields,
     } = request;
     let mut prepared = match (operation, before) {
         (DryRunOperation::Get(key), before) => {
@@ -225,6 +229,9 @@ pub fn prepare_dry_run(
         (operation, Some(before)) => replayed_write(snapshot, operation, time, before)?,
     };
     prepared.request.auth = auth;
+    if let Some(write_fields) = write_fields {
+        prepared.request.write_fields = write_fields;
+    }
     Ok(prepared)
 }
 
@@ -250,14 +257,7 @@ fn through_preview(
             if snapshot.get(&key).is_none() {
                 return Err(missing(&key));
             }
-            let update_mask = fields
-                .keys()
-                .chain(&remove)
-                .map(|name| {
-                    FieldPath::top(name.clone())
-                        .map_err(|_| DryRunError(format!("{name:?} is not a field name")))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
+            let update_mask = update_mask(&fields, &remove)?;
             Write::Patch {
                 key,
                 fields,
@@ -295,6 +295,18 @@ fn through_preview(
     })
 }
 
+/// The mask a client's update sends: the fields it sets and those it removes.
+fn update_mask(fields: &Fields, remove: &[String]) -> Result<Vec<FieldPath>, DryRunError> {
+    fields
+        .keys()
+        .chain(remove)
+        .map(|name| {
+            FieldPath::top(name.clone())
+                .map_err(|_| DryRunError(format!("{name:?} is not a field name")))
+        })
+        .collect()
+}
+
 /// A recorded write replayed over the document it recorded, not the store's
 /// current one: the after-document is the same top-level merge the store's
 /// preview applies.
@@ -304,6 +316,7 @@ fn replayed_write(
     time: StoreTimestamp,
     before: Option<Fields>,
 ) -> Result<PreparedRequest, DryRunError> {
+    let mut write_fields = None;
     let (operation, key, after) = match operation {
         DryRunOperation::Create { key, fields } => {
             if before.is_some() {
@@ -320,6 +333,9 @@ fn replayed_write(
             let Some(mut merged) = before.clone() else {
                 return Err(missing(&key));
             };
+            write_fields = Some(crate::rules_field_paths(
+                update_mask(&fields, &remove)?.iter(),
+            ));
             for name in &remove {
                 merged.remove(name);
             }
@@ -335,6 +351,7 @@ fn replayed_write(
     let mut request = EvaluationRequest::new(operation, rules_path(&key), rules_timestamp(time));
     request.resource = before.map(|fields| recorded(&key, &fields, None, None));
     request.request_resource = after;
+    request.write_fields = write_fields;
     let access =
         EvaluationAccess::replaying(snapshot.clone(), key.database().project_id(), &request);
     Ok(PreparedRequest { request, access })
@@ -354,14 +371,16 @@ pub(crate) fn write_requests(
             let (operation, key) = write_operation(write, snapshot);
             let current = snapshot.get(&key);
             let proposed = preview.get(&key);
-            evaluation_request(
+            let mut request = evaluation_request(
                 operation,
                 &key,
                 time,
                 current.as_deref(),
                 proposed.as_deref(),
                 RulesQuery::default(),
-            )
+            );
+            request.write_fields = crate::write_field_paths(write);
+            request
         })
         .collect()
 }

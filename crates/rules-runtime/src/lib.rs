@@ -2,7 +2,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub mod coverage;
 mod decision_tap;
@@ -30,8 +30,8 @@ use base64::Engine as _;
 use base64::alphabet;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use firenook_core_store::{
-    DatabaseName, Document, DocumentKey, Precondition, Snapshot, Timestamp as StoreTimestamp,
-    Value as StoreValue, Write, WritePreview,
+    DatabaseName, Document, DocumentKey, FieldPath, Precondition, Snapshot,
+    Timestamp as StoreTimestamp, Value as StoreValue, Write, WritePreview,
 };
 use firenook_rules_engine::{
     Auth, DocumentAccess, DocumentAccessError, EvaluationRequest, Resource, Ruleset, Timestamp,
@@ -816,6 +816,52 @@ pub fn evaluation_request(
     request
 }
 
+/// The field paths a write names, as the official emulator exposes them in
+/// `request.writeFields` (developer-tools-request-metadata-v1): a patch's
+/// update mask with its transformed fields; for any other write, its
+/// transformed fields, or `None` (null) without any.
+fn write_field_paths(write: &Write) -> Option<Vec<String>> {
+    match write {
+        Write::Patch {
+            update_mask,
+            transforms,
+            ..
+        } => Some(rules_field_paths(
+            update_mask.iter().chain(transforms.iter().map(|t| &t.path)),
+        )),
+        _ => transform_paths(write),
+    }
+}
+
+/// The transformed field paths of a write, or `None` when it has none.
+fn transform_paths(write: &Write) -> Option<Vec<String>> {
+    match write {
+        Write::Patch { transforms, .. } | Write::Set { transforms, .. }
+            if !transforms.is_empty() =>
+        {
+            Some(rules_field_paths(transforms.iter().map(|t| &t.path)))
+        }
+        _ => None,
+    }
+}
+
+/// Field paths as Rules name them, sorted and without repeats: segments
+/// joined by dots, with a literal dot or backslash in a segment escaped by a
+/// backslash.
+fn rules_field_paths<'a>(paths: impl Iterator<Item = &'a FieldPath>) -> Vec<String> {
+    paths
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|path| {
+            path.segments()
+                .iter()
+                .map(|segment| segment.replace('\\', "\\\\").replace('.', "\\."))
+                .collect::<Vec<_>>()
+                .join(".")
+        })
+        .collect()
+}
+
 /// Converts a canonical store key into the path shape used by Rules matches.
 #[must_use]
 pub fn rules_path(key: &DocumentKey) -> String {
@@ -1365,6 +1411,38 @@ mod tests {
             store.snapshot().get(&key).expect("stored").fields(),
             &Fields::from([("value".to_owned(), StoreValue::Integer(1))])
         );
+    }
+
+    #[test]
+    fn an_update_names_its_fields_whether_previewed_or_replayed() {
+        let store = Store::new(StoreOptions::default());
+        let database = DatabaseName::new(PROJECT, "(default)").expect("database");
+        let key = DocumentKey::new(database, "items/one").expect("key");
+        let before = Fields::from([("old".to_owned(), StoreValue::Integer(1))]);
+        store
+            .commit(&[Write::Create {
+                key: key.clone(),
+                fields: before.clone(),
+            }])
+            .expect("seed");
+        let update = |before| DryRunRequest {
+            operation: DryRunOperation::Update {
+                key: key.clone(),
+                fields: Fields::from([("value".to_owned(), StoreValue::Integer(2))]),
+                remove: vec!["old".to_owned()],
+            },
+            auth: None,
+            time: StoreTimestamp::new(1_788_200_100, 0).expect("time"),
+            before,
+            write_fields: None,
+        };
+        for before in [None, Some(Some(before))] {
+            let prepared = prepare_dry_run(&store.snapshot(), update(before)).expect("prepared");
+            assert_eq!(
+                prepared.request.write_fields,
+                Some(vec!["old".to_owned(), "value".to_owned()])
+            );
+        }
     }
 
     fn rules(condition: &str) -> &str {

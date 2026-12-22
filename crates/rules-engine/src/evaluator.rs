@@ -6,7 +6,7 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use md5::{Digest as _, Md5};
 use regex::Regex;
 use sha2::Sha256;
-use time::{Date, Month};
+use time::{Date, Month, OffsetDateTime};
 
 use crate::ast::{
     BinaryOperator, Expr, ExprKind, Function, MatchBlock, Operation, PathPart, PatternSegment,
@@ -1000,6 +1000,9 @@ impl<'a, 'observer, A: DocumentAccess + ?Sized> Evaluator<'a, 'observer, A> {
                 "query" if self.request.service == RulesService::CloudFirestore => {
                     Ok(EvalValue::Query(self.request.query.clone()))
                 }
+                "writeFields" if self.request.service == RulesService::CloudFirestore => {
+                    Ok(EvalValue::Data(self.request.write_fields.as_deref().into()))
+                }
                 _ => Err(RuntimeError::new(format!(
                     "request field {name:?} does not exist"
                 ))),
@@ -1200,7 +1203,7 @@ impl<'a, 'observer, A: DocumentAccess + ?Sized> Evaluator<'a, 'observer, A> {
                     _ => Err(RuntimeError::new("path() requires a string")),
                 }
             }
-            "get" | "exists" | "getAfter"
+            "get" | "exists" | "getAfter" | "existsAfter"
                 if self.request.service == RulesService::FirebaseStorage =>
             {
                 // Storage rules reach Cloud Firestore only through the
@@ -1209,20 +1212,18 @@ impl<'a, 'observer, A: DocumentAccess + ?Sized> Evaluator<'a, 'observer, A> {
                     "Function not found error: Name: [{name}]"
                 )))
             }
-            "get" | "exists" | "getAfter" => {
+            "get" | "exists" | "getAfter" | "existsAfter" => {
                 let argument = one_argument(name, arguments)?;
                 if argument.is_symbolic() {
                     return Ok(EvalValue::Unknown);
                 }
                 let path = data_path(argument)?;
-                let after = name == "getAfter";
+                let after = matches!(name, "getAfter" | "existsAfter");
                 let resource = self.document(path, after, true)?;
-                if name == "exists" {
+                if matches!(name, "exists" | "existsAfter") {
                     Ok(EvalValue::Data(Value::Bool(resource.is_some())))
                 } else {
-                    resource.map(EvalValue::Resource).ok_or_else(|| {
-                        RuntimeError::new("document access returned a missing resource")
-                    })
+                    Ok(resource.map_or(EvalValue::Data(Value::Null), EvalValue::Resource))
                 }
             }
             _ => Err(RuntimeError::new(format!(
@@ -2785,6 +2786,14 @@ fn timestamp_namespace(name: &str, arguments: Vec<EvalValue>) -> Result<EvalValu
                 .map_err(|error| RuntimeError::new(format!("invalid date: {error}")))?;
             Ok(EvalValue::Data(Value::Timestamp(
                 Timestamp::from_offset_date_time(date.midnight().assume_utc()),
+            )))
+        }
+        "value" => {
+            let millis = data_integer(one_argument(name, arguments)?)?;
+            let instant = OffsetDateTime::from_unix_timestamp_nanos(i128::from(millis) * 1_000_000)
+                .map_err(|error| RuntimeError::new(format!("invalid timestamp: {error}")))?;
+            Ok(EvalValue::Data(Value::Timestamp(
+                Timestamp::from_offset_date_time(instant),
             )))
         }
         _ => Err(RuntimeError::new(format!(

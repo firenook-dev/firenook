@@ -49,6 +49,11 @@ query?: EvaluateQuery | null,
  */
 resource?: { [key in string]: FirestoreRestValue } | null, 
 /**
+ * Replay of a create or update: `request.writeFields` as recorded.
+ * Absent is what the request's own fields give.
+ */
+writeFields?: Array<string> | null, 
+/**
  * Replay: `request.time`, RFC 3339. Absent is now.
  */
 time?: string | null, };

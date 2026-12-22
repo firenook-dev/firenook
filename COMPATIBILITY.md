@@ -133,6 +133,14 @@ evaluate safely.`, once per such node, where it starts, in a reload's
 shorter long chains with 500 INTERNAL (from 52 such terms); Firenook evaluates
 them. Since `0.2.4`.
 
+In Firestore rules, `get()` and `getAfter()` of a document that does not exist
+are null, `existsAfter()` says whether it would exist, and
+`timestamp.value(epochMillis)` makes a timestamp, as the public reference
+documents them; no recording of the official emulator covers them yet.
+`request.writeFields` lists the field paths a write names, or is null, with the
+values of `conformance/fixtures/developer-tools-request-metadata-v1`; the
+public reference does not list it.
+
 Firestore timestamp values are stored to the microsecond, as production
 stores them ("any additional precision is rounded down") and as the official
 emulator answers a write (`conformance/fixtures/developer-tools-request-values-v1`):

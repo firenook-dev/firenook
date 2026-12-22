@@ -33,4 +33,5 @@ firenook-query-engine = { path = "../query-engine" }
 firenook-rest-front = { path = "../rest-front" }
 firenook-rules-runtime = { path = "../rules-runtime" }
 http-body-util = "0.1.3"
+tokio = { workspace = true, features = ["test-util"] }
 tower = { version = "0.5.3", features = ["util"] }

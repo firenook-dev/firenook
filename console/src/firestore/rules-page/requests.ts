@@ -29,10 +29,11 @@ export interface PlaygroundForm {
   data: string
   /** A query in the SDK chain, `where("owner", "==", "u1").limit(10)`, for list. */
   query: string
-  /** From a recorded decision: the document as it was then, and when. */
+  /** From a recorded decision: the document as it was then, the fields the write named, and when. */
   replay?: {
     requestId: string
     resource?: Record<string, FirestoreRestValue> | null
+    writeFields?: string[] | null
     time?: string
   }
 }
@@ -49,11 +50,15 @@ export const EMPTY_FORM: PlaygroundForm = {
 /**
  * The form after `patch`: a change to what the request is about leaves a
  * replayed decision's recorded context behind, since it described that
- * request, not this one.
+ * request, not this one. Changed data names its own fields.
  */
 export function patchForm(form: PlaygroundForm, patch: Partial<PlaygroundForm>): PlaygroundForm {
   const next = { ...form, ...patch }
   if (form.replay && ('path' in patch || 'method' in patch || 'group' in patch)) delete next.replay
+  if (next.replay && 'data' in patch) {
+    next.replay = { ...next.replay }
+    delete next.replay.writeFields
+  }
   return next
 }
 
@@ -142,6 +147,7 @@ export function toEvaluateRequest(
 
   if (form.replay) {
     if (form.replay.resource !== undefined) request.resource = form.replay.resource
+    if (form.replay.writeFields !== undefined) request.writeFields = form.replay.writeFields
     if (form.replay.time) request.time = form.replay.time
   }
   return { request }
@@ -167,6 +173,7 @@ export function formFromRequest(request: EvaluateRequest, requestId: string): Pl
     replay: {
       requestId,
       ...(request.resource === undefined ? {} : { resource: request.resource }),
+      ...(request.writeFields === undefined ? {} : { writeFields: request.writeFields }),
       ...(request.time ? { time: request.time } : {}),
     },
   }
